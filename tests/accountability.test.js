@@ -530,6 +530,16 @@ describe("options-page UI", () => {
 		expect(document.getElementById("focusRequests").textContent).toContain("rejected");
 	});
 
+	it("re-initialising doesn't duplicate the section or banner", async () => {
+		await setup();
+		srv.requests.push({ id: 1, kind: "override", status: "pending", minutes: 5 });
+		page();
+		await Promise.all([F.initOptionsPage(), F.initOptionsPage()]);
+		await F.initOptionsPage();
+		expect(document.querySelectorAll("#focusAccountability")).toHaveLength(1);
+		expect(document.querySelectorAll(".focus-banner")).toHaveLength(1);
+	});
+
 	it("says so when the server is unreachable", async () => {
 		await setup();
 		srv.offline = true;

@@ -406,6 +406,7 @@ ${online ? `<p><textarea id="focusNote" rows="3" style="width:100%" placeholder=
 		const st = await store().get(null);
 		const host = document.getElementById("numSets")?.closest("fieldset");
 		if (!host) return;
+		document.querySelectorAll("#focusAccountability, .focus-banner").forEach((el) => el.remove());
 		const box = document.createElement("fieldset");
 		box.id = "focusAccountability";
 		box.innerHTML = "<legend>Accountability</legend>";
@@ -434,6 +435,7 @@ ${online ? `<p><textarea id="focusNote" rows="3" style="width:100%" placeholder=
 				banner.className = "focus-banner";
 				banner.style.cssText = "padding:.5em 1em;margin:.5em 0;border:1px solid #c90;border-radius:6px";
 				banner.textContent = `${requests.filter((r) => r.status === "pending").length} request(s) pending approval.`;
+				document.querySelectorAll(".focus-banner").forEach((el) => el.remove());
 				if (requests.some((r) => r.status === "pending")) document.getElementById("form")?.prepend(banner);
 			}
 		} catch (err) {
