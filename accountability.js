@@ -299,7 +299,7 @@ const Focus = (() => {
 
 	// Called by saveOptions in place of its storage write. `write` does the
 	// original save; it runs only for unpaired devices or approved changes.
-	async function gateSave(formOptions, ordering, write) {
+	async function gateSave(formOptions, ordering, write, describeReason) {
 		const st = await store().get(null);
 		if (!st.focusToken) return write();
 		Object.assign(formOptions, bootstrapWrites(st));
@@ -327,20 +327,19 @@ const Focus = (() => {
 			reasons = res.reasons;
 		}
 		if (!isIdentity(ordering)) return showMessage("This loosens the rules. Save the reordering of block sets separately, then request the change.");
-		return requestApproval(reasons, local, approved, !!live);
+		return requestApproval(reasons, local, approved, !!live, describeReason);
 	}
 
-	function describe(reasons) {
-		return reasons.map((r) => `${r.set ? `Set ${r.set}: ` : ""}${r.text}`);
+	function describe(reasons, describeReason) {
+		return reasons.map((r) => (describeReason ? describeReason(r) : `${r.set ? `Set ${r.set}: ` : ""}${r.text}`));
 	}
 
-	function requestApproval(reasons, local, approved, online) {
+	function requestApproval(reasons, local, approved, online, describeReason) {
 		return new Promise((resolve) => {
-			const box = dialog(`<h3>This loosens your rules</h3><ul>${describe(reasons).map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
-<p>${online ? "Nothing is saved until it is approved." : "You're offline, so no request can be sent now."}</p>
-${online ? `<p><textarea id="focusNote" rows="3" style="width:100%" placeholder="Note (optional)"></textarea></p>
-<button id="focusSend" class="ivblock-button default">Request approval</button>` : ""}
-<button id="focusCancel" class="ivblock-button default">Cancel</button>`);
+			const box = dialog(`<h3>This loosens your rules</h3><ul>${describe(reasons, describeReason).map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
+<p class="f-muted">${online ? "Nothing changes until it's approved. The approver gets an email with these changes and your note." : "You're offline, so no request can be sent now."}</p>
+${online ? `<textarea id="focusNote" class="f-textarea" rows="3" placeholder="Note for the approver (optional)"></textarea>` : ""}
+<div class="f-actions"><button id="focusCancel" class="f-btn">Cancel</button>${online ? `<button id="focusSend" class="f-btn primary">Request approval</button>` : ""}</div>`);
 			box.querySelector("#focusCancel").onclick = () => { box.remove(); resolve(false); };
 			const send = box.querySelector("#focusSend");
 			if (send) send.onclick = async () => {
@@ -369,14 +368,13 @@ ${online ? `<p><textarea id="focusNote" rows="3" style="width:100%" placeholder=
 	function dialog(html) {
 		const box = document.createElement("div");
 		box.className = "focus-dialog";
-		box.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:10000;display:flex;align-items:center;justify-content:center";
-		box.innerHTML = `<div style="background:var(--background-color,#fff);color:inherit;padding:1.5em;border-radius:8px;max-width:36em">${html}</div>`;
+		box.innerHTML = `<div role="dialog">${html}</div>`;
 		document.body.appendChild(box);
 		return box;
 	}
 
 	function showMessage(text) {
-		const box = dialog(`<p>${esc(text)}</p><button class="ivblock-button default">OK</button>`);
+		const box = dialog(`<p>${esc(text)}</p><div class="f-actions"><button class="f-btn primary">OK</button></div>`);
 		box.querySelector("button").onclick = () => box.remove();
 		return false;
 	}
@@ -403,17 +401,24 @@ ${online ? `<p><textarea id="focusNote" rows="3" style="width:100%" placeholder=
 
 	async function initOptionsPage() {
 		hideRemoved();
+		document.body.classList.add("f-lb");
 		const st = await store().get(null);
 		const host = document.getElementById("numSets")?.closest("fieldset");
 		if (!host) return;
 		document.querySelectorAll("#focusAccountability, .focus-banner").forEach((el) => el.remove());
 		const box = document.createElement("fieldset");
 		box.id = "focusAccountability";
-		box.innerHTML = "<legend>Accountability</legend>";
+		box.innerHTML = `<legend>Accountability</legend><p><a class="f-btn primary" href="schedule.html" style="text-decoration:none;display:inline-block">Open the schedule</a></p>`;
 		host.parentNode.insertBefore(box, host);
+		// Banner on every tab: this form is the advanced view.
+		const banner = document.createElement("div");
+		banner.className = "focus-banner f-card";
+		banner.style.cssText = "padding:10px 14px;margin:10px 0;display:flex;justify-content:space-between;align-items:center;gap:12px;font:14px/1.4 var(--f-font)";
+		banner.innerHTML = `<span>Advanced settings. Most rules are easier to edit in the schedule.</span><a class="f-btn" href="schedule.html" style="text-decoration:none">← Schedule</a>`;
+		document.getElementById("form")?.prepend(banner);
 		if (!st.focusToken) {
 			box.insertAdjacentHTML("beforeend", `<p>Enter a pairing code from the server's admin page.</p>
-<p><input id="focusCode" size="12" placeholder="Code"> <input id="focusName" size="16" value="Mac"> <button id="focusPair" type="button" class="ivblock-button default">Pair</button></p>`);
+<p><input id="focusCode" size="12" placeholder="Code"> <input id="focusName" size="16" value="Mac"> <button id="focusPair" type="button" class="f-btn primary">Pair</button></p>`);
 			box.querySelector("#focusPair").onclick = async () => {
 				try {
 					await pair(box.querySelector("#focusCode").value, box.querySelector("#focusName").value);
@@ -431,13 +436,9 @@ ${online ? `<p><textarea id="focusNote" rows="3" style="width:100%" placeholder=
 			if (shown.length) {
 				const list = shown.map((r) => `<li>${r.kind === "override" ? `${r.minutes} more minutes` : "Rule change"}: <strong>${esc(r.status)}</strong>${r.note ? ` (${esc(r.note)})` : ""}</li>`);
 				box.querySelector("#focusRequests").innerHTML = `<p>Recent requests:</p><ul>${list.join("")}</ul>`;
-				const banner = document.createElement("div");
-				banner.className = "focus-banner";
-				banner.style.cssText = "padding:.5em 1em;margin:.5em 0;border:1px solid #c90;border-radius:6px";
-				banner.textContent = `${requests.filter((r) => r.status === "pending").length} request(s) pending approval.`;
-				document.querySelectorAll(".focus-banner").forEach((el) => el.remove());
-				if (requests.some((r) => r.status === "pending")) document.getElementById("form")?.prepend(banner);
 			}
+			const pending = requests.filter((r) => r.status === "pending").length;
+			if (pending) banner.querySelector("span").textContent = `${pending} request(s) pending approval. ${banner.querySelector("span").textContent}`;
 		} catch (err) {
 			box.querySelector("#focusRequests").textContent = "Server unreachable; using the last approved rules.";
 		}
@@ -474,27 +475,40 @@ ${online ? `<p><textarea id="focusNote" rows="3" style="width:100%" placeholder=
 
 	function initRequestForm(container, onApproved = () => {}) {
 		if (!container) return;
-		container.innerHTML = `<h3>Request more time</h3>
-<p>${OVERRIDE_MINUTES.map((m) => `<label><input type="radio" name="focusMinutes" value="${m}"${m === 15 ? " checked" : ""}> ${m} min</label>`).join(" ")}</p>
-<p><input id="focusMinutesNote" size="40" placeholder="Note (optional)"></p>
-<p><button id="focusAsk" type="button">Request</button></p><p id="focusAskStatus"></p>`;
+		let minutes = 15;
+		container.innerHTML = `<div class="f-card f-request">
+<h3>Need a few more minutes?</h3>
+<p class="f-muted">Ask for an override. It lifts every block until the time is up, once it's approved.</p>
+<div class="f-segmented" role="group">${OVERRIDE_MINUTES.map((m) => `<button type="button" data-min="${m}" aria-pressed="${m === minutes}">${m} min</button>`).join("")}</div>
+<p style="margin:12px 0"><input id="focusMinutesNote" class="f-input" placeholder="What for? (optional, shown to the approver)"></p>
+<div class="f-row"><button id="focusAsk" type="button" class="f-btn primary">Ask for ${minutes} minutes</button></div>
+<p id="focusAskStatus" class="f-status"></p></div>`;
 		const status = container.querySelector("#focusAskStatus");
 		const button = container.querySelector("#focusAsk");
+		const say = (html, cls = "") => { status.className = `f-status ${cls}`; status.innerHTML = html; };
+		container.querySelectorAll("[data-min]").forEach((b) => b.addEventListener("click", () => {
+			minutes = +b.dataset.min;
+			container.querySelectorAll("[data-min]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+			button.textContent = `Ask for ${minutes} minutes`;
+		}));
 		const wait = async (id) => {
 			button.disabled = true;
-			status.textContent = "Waiting for approval…";
+			say('<span class="f-spinner"></span>Waiting for approval. You can leave this page open.');
 			const r = await pollRequest(id);
-			status.textContent = r?.status === "approved" ? "Approved. Reloading…" : `Request ${r?.status || "timed out"}.`;
 			button.disabled = false;
-			if (r?.status === "approved") setTimeout(onApproved, 1500);
+			if (r?.status === "approved") {
+				say("Approved. Opening the page…", "ok");
+				setTimeout(onApproved, 1200);
+			} else {
+				say(r?.status === "rejected" ? "Not approved this time." : r?.status === "expired" ? "The request expired without an answer." : "No answer yet. Try again later.", "bad");
+			}
 		};
 		button.onclick = async () => {
-			const minutes = +container.querySelector('input[name="focusMinutes"]:checked').value;
 			try {
 				const res = await requestMinutes(minutes, container.querySelector("#focusMinutesNote").value);
 				await wait(res.request_id);
 			} catch (err) {
-				status.textContent = `Request failed: ${err.message}`;
+				say(`Couldn't send the request: ${esc(err.message)}`, "bad");
 			}
 		};
 		store().get("focusOverrideRequest").then((st) => st.focusOverrideRequest && wait(st.focusOverrideRequest));

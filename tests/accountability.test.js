@@ -593,7 +593,8 @@ describe("+N minutes", () => {
 
 	it("the form sends the chosen minutes and shows the outcome", async () => {
 		F.initRequestForm(document.getElementById("req"));
-		document.querySelector('input[value="30"]').checked = true;
+		document.querySelector('[data-min="30"]').click();
+		expect(document.getElementById("focusAsk").textContent).toBe("Ask for 30 minutes");
 		document.getElementById("focusMinutesNote").value = "last bit";
 		window.history.back = jest.fn();
 		document.getElementById("focusAsk").click();
@@ -608,7 +609,7 @@ describe("+N minutes", () => {
 		srv.requests.push({ id: 1, kind: "override", status: "rejected", minutes: 5 });
 		F.initRequestForm(document.getElementById("req"));
 		await flush(); await flush(); await flush();
-		expect(document.getElementById("focusAskStatus").textContent).toContain("rejected");
+		expect(document.getElementById("focusAskStatus").textContent).toContain("Not approved");
 	});
 
 	it("the form reports a failed request", async () => {
@@ -616,7 +617,7 @@ describe("+N minutes", () => {
 		F.initRequestForm(document.getElementById("req"));
 		document.getElementById("focusAsk").click();
 		await flush(); await flush();
-		expect(document.getElementById("focusAskStatus").textContent).toContain("Request failed");
+		expect(document.getElementById("focusAskStatus").textContent).toContain("Couldn't send the request");
 	});
 
 	it("initRequestForm ignores a missing container", () => {

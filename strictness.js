@@ -172,6 +172,11 @@
 		}
 	}
 
+	function blocksNothing(cfg, set) {
+		const p = parseSites(cfg["sites" + set]);
+		return p.block.size === 0 && p.refer.size === 0 && !cfg["regexpBlock" + set];
+	}
+
 	function checkOrdering(ordering, count) {
 		if (ordering === null || ordering === undefined) return null;
 		if (!Array.isArray(ordering)) throw new Error("ordering must be an array");
@@ -204,9 +209,12 @@
 		}
 
 		// Sets that exist only in `new` are additions: a page blocked by any
-		// set is blocked, so a new set can only block more.
+		// set is blocked, so a new set can only block more. The same holds for
+		// a slot that blocked nothing before (no block or referrer patterns,
+		// no block regexp): filling it in can't loosen anything.
 		for (let i = 1; i <= Math.min(oldN, newN); i++) {
 			const j = ord && ord[i] ? ord[i] : i;
+			if (blocksNothing(oldCfg, j)) continue;
 			compareSet(oldCfg, j, newCfg, i, out);
 		}
 		return out;

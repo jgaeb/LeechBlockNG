@@ -80,7 +80,7 @@
     "extension_pages": "script-src 'self'; object-src 'self'; child-src 'self' blob:;"
   },
   "options_ui": {
-    "page": "options.html",
+    "page": "schedule.html",
     "open_in_tab": true
   },
   "optional_permissions": ["history"],
