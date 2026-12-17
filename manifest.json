@@ -11,7 +11,7 @@
   },
   "author": "Michael Hülsen",
   "background": {
-    "scripts": ["common.js", "background.js"],
+    "scripts": ["common.js", "strictness.js", "accountability.js", "background.js"],
     "persistent": false
   },
   "browser_specific_settings": {

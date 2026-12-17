@@ -1020,6 +1020,8 @@ function updateTimeData(id, secsOpen, secsFocus) {
   let incog = gTabs[id].incog;
   let audible = gTabs[id].audible;
 
+  if (typeof Focus !== "undefined") Focus.countUsage(url, incog, secsFocus); // focus: per-site usage
+
   // Get parsed URL for this page
   let parsedURL = getParsedURL(url);
 
@@ -1955,8 +1957,8 @@ function handleMessage(message, sender, sendResponse) {
 
     case "lockdown":
       if (!message.endTime) {
-        // Lockdown canceled
-        cancelLockdown(message.set);
+        // Lockdown canceled (focus: removed, a lockdown always runs out)
+        if (typeof Focus === "undefined") cancelLockdown(message.set);
       } else {
         // Lockdown requested
         applyLockdown(message.set, message.endTime);
@@ -2236,6 +2238,7 @@ window.handleTabActivated = handleTabActivated;
 window.handleTabRemoved = handleTabRemoved;
 window.applyLockdown = applyLockdown;
 window.applyOverride = applyOverride;
+window.updateTimeData = updateTimeData;
 window.cancelLockdown = cancelLockdown;
 window.resetRolloverTime = resetRolloverTime;
 window.addSiteToSet = addSiteToSet;
@@ -2260,3 +2263,6 @@ window.setBackgroundState = (state) => {
   if ("gOptions" in state) gOptions = state.gOptions;
   if ("gNumSets" in state) gNumSets = state.gNumSets;
 };
+
+// focus: accountability reconcile loop (alarms + storage changes)
+if (typeof Focus !== "undefined") Focus.initBackground();

@@ -196,6 +196,11 @@ function reloadBlockedPage() {
 	}
 }
 
+// focus: "+N minutes" request form; on approval, go to the blocked page
+if (typeof Focus !== "undefined") {
+	Focus.initRequestForm(document.getElementById("focusRequest"), () => { if (gBlockedURL) document.location.href = gBlockedURL; });
+}
+
 // Request block info from extension
 localize();
 browser.runtime.sendMessage({ type: "blocked" }).then(processBlockInfo);

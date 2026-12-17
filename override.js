@@ -43,6 +43,11 @@ function initializePage() {
 
 	localize();
 
+	// focus: overrides need approval; show the request form instead
+	if (typeof Focus !== "undefined") {
+		return Focus.initRequestForm(document.getElementById("focusRequest"), () => window.close());
+	}
+
 	browser.storage.local.get("sync").then(onGotSync, onError);
 
 	function onGotSync(options) {
