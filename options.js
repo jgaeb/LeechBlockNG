@@ -476,8 +476,6 @@ function saveOptions(event) {
 		ordering: gSetReordered ? gSetOrdering : null
 	};
 
-	// focus: the accountability gate decides whether `write` runs
-	const write = () => {
 	if (options["sync"]) {
 		// Set sync option in local storage and all options in sync storage
 		browser.storage.local.set({ sync: true });
@@ -506,9 +504,6 @@ function saveOptions(event) {
 			function (error) { warn("Cannot set options: " + error); }
 		);
 	}
-	};
-	if (typeof Focus !== "undefined") Focus.gateSave(options, message.ordering, write);
-	else write();
 
 	return true;
 }
@@ -715,7 +710,6 @@ function retrieveOptions() {
 		updateMoveSetButtons();
 
 		confirmAccess(options);
-		if (typeof Focus !== "undefined") Focus.initOptionsPage(); // focus
 	}
 
 	function onError(error) {

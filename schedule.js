@@ -11,8 +11,8 @@
  * and sets never change slot, so the position-by-position comparator and
  * LeechBlock's per-set budget counters keep working unchanged.
  *
- * Sets in the older one-set-for-several-days layout aren't drawn; a banner
- * offers to switch them all to this layout in one approval request.
+ * Sets that don't follow this layout are ignored here (they still block, and
+ * their slots are never reused, since only slots without sites are).
  */
 "use strict";
 
@@ -65,11 +65,10 @@ const Schedule = (() => {
 		return { name, sites, mins: 30, color, days: emptyDays(), slots: emptySlots() };
 	}
 
-	// Read storage (or an approved options object) into {rules, legacy}.
+	// Read storage (or an approved options object) into {rules}.
 	function read(st) {
 		const n = +st.numSets || 0;
 		const byName = new Map();
-		const legacy = [];
 		for (let set = 1; set <= n; set++) {
 			const sites = String(st[`sites${set}`] || "").trim();
 			if (!sites) continue;
@@ -83,54 +82,18 @@ const Schedule = (() => {
 			const d = m ? DAY.indexOf(m[2]) : -1;
 			const perDay = m && days[d] === true && days.filter(Boolean).length === 1 && !st[`disable${set}`] &&
 				(kind === "block" ? !conj : conj && periods.length && st[`limitPeriod${set}`] === "86400");
-			let rule = perDay && byName.get(m[1]);
-			if (perDay && !rule) {
+			if (!perDay) continue;
+			let rule = byName.get(m[1]);
+			if (!rule) {
 				rule = newRule(m[1], sites, byName.size % 6);
 				byName.set(m[1], rule);
 			}
-			if (perDay && !rule.slots[kind][d] && rule.sites === sites) {
-				rule.slots[kind][d] = set;
-				rule.days[d][kind] = periods;
-				if (kind === "budget") rule.mins = +limit;
-			} else {
-				legacy.push({
-					set, name: name || `Set ${set}`, sites, kind, periods, days: days.slice(), mins: limit, conj,
-					period: st[`limitPeriod${set}`] || "", disabled: !!st[`disable${set}`],
-				});
-			}
+			if (rule.slots[kind][d] || rule.sites !== sites) continue; // duplicate or inconsistent: ignore
+			rule.slots[kind][d] = set;
+			rule.days[d][kind] = periods;
+			if (kind === "budget") rule.mins = +limit;
 		}
-		return { rules: [...byName.values()], legacy, removed: [] };
-	}
-
-	// How a legacy set maps onto per-day windows, or null if it can't.
-	function legacyWindows(l) {
-		if (l.disabled) return null;
-		if (l.kind === "block") return { block: l.periods, budget: [] };
-		if (l.period !== "86400") return null;
-		// conj: budget inside the windows. Not conj: blocked inside the windows,
-		// and a budget counted (and enforced) all day.
-		return l.conj ? { block: [], budget: l.periods } : { block: l.periods, budget: [[0, 1440]] };
-	}
-
-	// Turn a legacy set into per-day windows of a rule of the same name.
-	function convert(model, set) {
-		const i = model.legacy.findIndex((l) => l.set === set);
-		const l = model.legacy[i];
-		const w = l && legacyWindows(l);
-		if (!w) return false;
-		let rule = model.rules.find((r) => r.name === l.name && r.sites === l.sites);
-		if (!rule) {
-			rule = newRule(uniqueName(model, l.name), l.sites, model.rules.length % 6);
-			model.rules.push(rule);
-		}
-		for (let d = 0; d < 7; d++) {
-			if (!l.days[d]) continue;
-			for (const kind of KINDS) rule.days[d][kind] = merge([...rule.days[d][kind], ...w[kind]]);
-		}
-		if (l.mins) rule.mins = +l.mins;
-		model.legacy.splice(i, 1);
-		model.removed.push(set);
-		return true;
+		return { rules: [...byName.values()], removed: [] };
 	}
 
 	function uniqueName(model, base) {
@@ -145,7 +108,7 @@ const Schedule = (() => {
 	function write(model, st) {
 		const n = +st.numSets || 0;
 		const out = {};
-		const used = new Set(model.legacy.map((l) => l.set));
+		const used = new Set();
 		for (const r of model.rules) for (const k of KINDS) for (const s of r.slots[k]) if (s) used.add(s);
 		const initiallyFree = [];
 		for (let set = 1; set <= n; set++) {
@@ -376,12 +339,10 @@ const Schedule = (() => {
 	<div><h1>Schedule</h1><div class="f-muted f-small">${st.focusToken ? `Approved rules: version ${esc(st.focusApproved?.version)}` : "Not paired yet"}</div></div>
 	<div class="sch-head-right">
 		${st.focusToken ? `<span class="f-chip ${state.live === false ? "warn" : "ok"}">${state.live === false ? "Server unreachable" : "Connected"}</span>` : ""}
-		<a class="f-btn ghost" href="options.html">Advanced settings</a>
 	</div>
 </header>
 ${pending.length ? `<div class="sch-banner">${pending.map((r) => `<div><strong>Waiting for approval:</strong> ${r.kind === "override" ? `${r.minutes} more minutes` : "a rule change"}${r.note ? ` <span class="f-muted">“${esc(r.note)}”</span>` : ""}</div>`).join("")}</div>` : ""}
 ${!st.focusToken ? pairingCard() : ""}
-${model.legacy.length ? `<div class="f-card sch-pair sch-switch"><div><h2>Switch to per-day rules</h2><p class="f-muted">${model.legacy.length} set${model.legacy.length === 1 ? " uses" : "s use"} the older layout (one set for several days) and ${model.legacy.length === 1 ? "isn't" : "aren't"} shown here: ${esc(model.legacy.map((l) => l.name).join(", "))}. Switching keeps the same hours but gives each day its own set. It needs approval once.${model.legacy.some((l) => !legacyWindows(l)) ? " Disabled or non-daily sets can only be changed in Advanced settings." : ""}</p></div><button class="f-btn primary" data-act="convert-all">Switch</button></div>` : ""}
 <div class="sch-main">
 	<aside class="sch-side">
 		<div class="f-card sch-panel">
@@ -432,7 +393,7 @@ ${changed || w.error ? `<div class="sch-savebar ${loose.length ? "loose" : ""}">
 		return `<div class="f-card sch-panel">
 	<label class="f-label" for="schName">Name</label><input class="f-input" id="schName" value="${esc(rule.name)}">
 	<label class="f-label" for="schSites">Sites</label><textarea class="f-textarea" id="schSites" rows="3" placeholder="youtube.com&#10;max.com">${esc(rule.sites.split(" ").join("\n"))}</textarea>
-	<div class="f-muted f-small">One per line. Subdomains count if "match subdomains" is on in Advanced.</div>
+	<div class="f-muted f-small">One per line.${state.st.matchSubdomains ? " Subdomains (like m.youtube.com) are included." : ""}</div>
 	<label class="f-label" for="schMins">Time budget</label>
 	<div class="sch-row"><input class="f-input" id="schMins" type="number" min="1" step="1" value="${esc(rule.mins)}" style="max-width:80px"><span class="f-muted">min a day${hasBudget ? ", across the hatched windows" : " (draw a time-budget window to use it)"}</span></div>
 	<div class="sch-row" style="margin-top:16px"><button class="f-btn danger" data-act="delete-rule">Delete rule</button></div>
@@ -650,9 +611,6 @@ ${changed || w.error ? `<div class="sch-savebar ${loose.length ? "loose" : ""}">
 			case "copy-all":
 				edit.copyDay(rule, state.sel.d, [0, 1, 2, 3, 4, 5, 6].filter((d) => d !== state.sel.d));
 				return render();
-			case "convert-all":
-				for (const l of m.legacy.slice()) convert(m, l.set);
-				return render();
 			case "discard":
 				return load();
 			case "save":
@@ -689,7 +647,7 @@ ${changed || w.error ? `<div class="sch-savebar ${loose.length ? "loose" : ""}">
 		};
 		const before = state.st.focusApproved ? Focus.withDefaults(state.st.focusApproved.options) : Focus.rules(state.st);
 		const after = Focus.rules({ ...state.st, ...writes });
-		await Focus.gateSave(writes, null, doWrite, (r) => describe(r, before, after));
+		await Focus.gateSave(writes, doWrite, (r) => describe(r, before, after));
 		if (!saved) {
 			// A request was sent (or cancelled): show the approved rules again.
 			const r = await Focus.api("GET", "/v1/requests").catch(() => null);
@@ -698,7 +656,7 @@ ${changed || w.error ? `<div class="sch-savebar ${loose.length ? "loose" : ""}">
 		await load();
 	}
 
-	return { describe, DAY, read, write, edit, convert, legacyWindows, dayItems, ghosts, subtract, summary, cleanSites, clock, formatTimes, init, _state: () => state, _render: () => render() };
+	return { describe, DAY, read, write, edit, dayItems, ghosts, subtract, summary, cleanSites, clock, formatTimes, init, _state: () => state, _render: () => render() };
 })();
 
 if (typeof window !== "undefined") window.Schedule = Schedule;

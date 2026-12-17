@@ -14,20 +14,19 @@ const WK = [false, true, true, true, true, true, false];
 const ALL = [true, true, true, true, true, true, true];
 const one = (d) => [0, 1, 2, 3, 4, 5, 6].map((k) => k === d);
 
-// Hans's two older multi-day sets.
-const legacy = () => ({
-	numSets: "2", matchSubdomains: true,
-	setName1: "Work hours", sites1: "max.com youtube.com", times1: "0900-1800", days1: WK, limitMins1: "", limitPeriod1: "", conjMode1: false,
-	setName2: "Evening", sites2: "max.com youtube.com", times2: "1700-2100", days2: ALL, limitMins2: "30", limitPeriod2: "86400", conjMode2: true,
-	allowOverride1: true, allowOverride2: true, // as pairing leaves them
-});
-
-// The same rules in the per-day layout.
+// Hans's rules in the per-day layout: Work hours on sets 1-5 (Mon-Fri),
+// Evening on sets 6-12 (Sun-Sat).
 function perDay() {
-	const m = Sch.read(legacy());
-	Sch.convert(m, 1);
-	Sch.convert(m, 2);
-	return { ...legacy(), ...Sch.write(m, legacy()) };
+	const base = { numSets: "0", matchSubdomains: true };
+	const m = { rules: [], removed: [] };
+	const work = Sch.edit.addRule(m, "Work hours");
+	work.sites = "max.com youtube.com";
+	for (const d of [1, 2, 3, 4, 5]) Sch.edit.addWindow(work, d, "block", 540, 1080);
+	const evening = Sch.edit.addRule(m, "Evening");
+	evening.sites = "max.com youtube.com";
+	evening.mins = 30;
+	for (let d = 0; d < 7; d++) Sch.edit.addWindow(evening, d, "budget", 1020, 1260);
+	return { ...base, ...Sch.write(m, base) };
 }
 
 describe("times", () => {
@@ -47,15 +46,8 @@ describe("times", () => {
 });
 
 describe("read", () => {
-	it("shows multi-day sets as older rules", () => {
-		const m = Sch.read(legacy());
-		expect(m.rules).toEqual([]);
-		expect(m.legacy.map((l) => [l.set, l.name, l.kind])).toEqual([[1, "Work hours", "block"], [2, "Evening", "budget"]]);
-	});
-
 	it("groups per-day sets into rules by name", () => {
 		const m = Sch.read(perDay());
-		expect(m.legacy).toEqual([]);
 		expect(m.rules.map((r) => r.name)).toEqual(["Work hours", "Evening"]);
 		const [work, evening] = m.rules;
 		expect(work.days[1].block).toEqual([[540, 1080]]);
@@ -66,73 +58,28 @@ describe("read", () => {
 		expect(evening.slots.budget.filter(Boolean)).toHaveLength(7);
 	});
 
-	it("treats odd sets as older rules", () => {
+	it("ignores sets outside the per-day layout", () => {
 		const st = perDay();
-		const set = st.numSets;
+		const set = 12; // Evening · Sat
+		const slots = (o) => Sch.read(o).rules.flatMap((r) => [...r.slots.block, ...r.slots.budget]);
+		expect(slots(st)).toContain(set);
 		const cases = [
 			{ [`days${set}`]: st[`days${set}`].map((on, k) => on || k === 2) }, // its own day plus Tuesday
 			{ [`disable${set}`]: true },
 			{ [`limitPeriod${set}`]: "604800" }, // weekly budget
-			{ [`conjMode${set}`]: false }, // budget without windows semantics
+			{ [`conjMode${set}`]: false },
 			{ [`setName${set}`]: "Something else" },
+			{ [`sites${set}`]: "other.com" }, // differs from its rule
 		];
-		for (const c of cases) expect(Sch.read({ ...st, ...c }).legacy.map((l) => l.set)).toEqual([+set]);
-		// A duplicate (same rule, day and kind) or different sites is older too.
-		const dup = { ...st, numSets: String(+set + 1), [`setName${+set + 1}`]: st[`setName${set}`], [`sites${+set + 1}`]: st[`sites${set}`], [`days${+set + 1}`]: st[`days${set}`], [`times${+set + 1}`]: "0100-0200", [`limitMins${+set + 1}`]: st[`limitMins${set}`], [`limitPeriod${+set + 1}`]: "86400", [`conjMode${+set + 1}`]: true };
-		expect(Sch.read(dup).legacy.map((l) => l.set)).toEqual([+set + 1]);
-		expect(Sch.read({ ...st, [`sites${set}`]: "other.com" }).legacy.map((l) => l.set)).toEqual([+set]);
+		for (const c of cases) expect(slots({ ...st, ...c })).not.toContain(set);
+		// A duplicate (same rule, day and kind) is ignored; the first one wins.
+		const dup = { ...st, numSets: "13", setName13: st.setName12, sites13: st.sites12, days13: st.days12, times13: "0100-0200", limitMins13: "30", limitPeriod13: "86400", conjMode13: true };
+		expect(slots(dup)).not.toContain(13);
+		expect(slots(dup)).toContain(12);
 	});
 
 	it("skips empty slots", () => {
-		expect(Sch.read({ numSets: "3", sites1: "", sites2: "  ", setName3: "x" })).toEqual({ rules: [], legacy: [], removed: [] });
-	});
-});
-
-describe("convert", () => {
-	it("splits multi-day sets into one set per day, reusing no slot in the same save", () => {
-		const st = legacy();
-		const m = Sch.read(st);
-		expect(Sch.convert(m, 1)).toBe(true);
-		expect(Sch.convert(m, 2)).toBe(true);
-		const w = Sch.write(m, st);
-		expect(w.numSets).toBe("14");
-		expect(w.sites1).toBe("");
-		expect(w.sites2).toBe("");
-		expect(w.setName3).toBe("Work hours · Mon");
-		expect(w.days3).toEqual(one(1));
-		expect(w.times3).toBe("0900-1800");
-		expect(w.conjMode3).toBe(false);
-		const fri = Object.keys(w).find((k) => w[k] === "Evening · Fri").replace("setName", "");
-		expect(w[`limitMins${fri}`]).toBe("30");
-		expect(w[`limitPeriod${fri}`]).toBe("86400");
-		expect(w[`conjMode${fri}`]).toBe(true);
-		expect(w[`allowOverride${fri}`]).toBe(true);
-	});
-
-	it("needs approval once, because days leave the old sets", () => {
-		const st = legacy();
-		const after = perDay();
-		const reasons = S.compare(F.rules(st), F.rules(after));
-		expect(reasons.length).toBeGreaterThan(0);
-		expect(reasons.every((r) => [1, 2].includes(r.set))).toBe(true);
-	});
-
-	it("maps the other legacy shapes, or refuses", () => {
-		const mixed = { set: 1, kind: "budget", conj: false, period: "86400", periods: [[540, 600]], days: ALL, mins: "20", disabled: false };
-		expect(Sch.legacyWindows(mixed)).toEqual({ block: [[540, 600]], budget: [[0, 1440]] });
-		expect(Sch.legacyWindows({ ...mixed, period: "3600" })).toBeNull();
-		expect(Sch.legacyWindows({ ...mixed, disabled: true })).toBeNull();
-		const m = { rules: [], legacy: [{ ...mixed, name: "x", sites: "a.com", disabled: true }], removed: [] };
-		expect(Sch.convert(m, 1)).toBe(false);
-	});
-
-	it("merges into an existing rule with the same name and sites", () => {
-		const st = { ...legacy(), setName2: "Work hours", sites2: legacy().sites1 };
-		const m = Sch.read(st);
-		Sch.convert(m, 1);
-		Sch.convert(m, 2);
-		expect(m.rules).toHaveLength(1);
-		expect(m.rules[0].days[1]).toEqual({ block: [[540, 1080]], budget: [[1020, 1260]] });
+		expect(Sch.read({ numSets: "3", sites1: "", sites2: "  ", setName3: "x" })).toEqual({ rules: [], removed: [] });
 	});
 });
 
@@ -165,9 +112,9 @@ describe("write", () => {
 		r.sites = "news.example";
 		Sch.edit.addWindow(r, 3, "block", 600, 660);
 		const w = Sch.write(m, st);
-		expect(w.numSets).toBeUndefined(); // the two slots the conversion freed are reused
-		expect(w.setName1).toBe("Work hours · Sat");
-		expect(w.setName2).toBe("News · Wed");
+		expect(w.numSets).toBe("14");
+		expect(w.setName13).toBe("Work hours · Sat");
+		expect(w.setName14).toBe("News · Wed");
 		expect(S.compare(F.rules(st), F.rules({ ...st, ...w }))).toEqual([]);
 	});
 
@@ -217,7 +164,8 @@ describe("write", () => {
 		Sch.edit.addWindow(work, 6, "block", 600, 700);
 		const w = Sch.write(m, st);
 		expect(work.slots.block[6]).not.toBe(mon);
-		expect(work.slots.block[6]).toBe(1); // an empty slot from before this save
+		expect(work.slots.block[6]).toBe(13);
+		expect(w.numSets).toBe("13");
 		expect(w[`sites${mon}`]).toBe("");
 	});
 
@@ -252,7 +200,6 @@ describe("edits and views", () => {
 	it("lays overlapping windows out in lanes", () => {
 		const items = Sch.dayItems(Sch.read(perDay()), 1);
 		expect(items.map((i) => [i.rule.name, i.kind, i.lane])).toEqual([["Work hours", "block", 0], ["Evening", "budget", 1]]);
-		expect(Sch.dayItems(Sch.read(legacy()), 1)).toEqual([]); // older sets aren't drawn
 	});
 
 	it("ghosts show what the approved schedule covered and the new one doesn't", () => {
@@ -291,9 +238,9 @@ describe("edits and views", () => {
 		expect(texts).toContain("Evening, Sun: time budget 30 → 45 min");
 		expect(Sch.describe({ set: 0, option: "matchSubdomains", text: "changes matchSubdomains" }, before, after)).toBe("Changes matchSubdomains");
 		expect(Sch.describe({ set: 0, option: "numSets", text: "x" }, before, after)).toBe("Removes rules");
-		expect(Sch.describe({ set: 3, option: "days", text: "x" }, before, after)).toBe("Work hours, Mon: removes days");
-		expect(Sch.describe({ set: 3, option: "sites", text: "stops blocking a.com" }, before, after)).toBe("Work hours, Mon: stops blocking a.com");
-		expect(Sch.describe({ set: 3, option: "allowOverride", text: "changes allowOverride" }, before, after)).toBe("Work hours, Mon: changes allowOverride");
+		expect(Sch.describe({ set: 1, option: "days", text: "x" }, before, after)).toBe("Work hours, Mon: removes days");
+		expect(Sch.describe({ set: 1, option: "sites", text: "stops blocking a.com" }, before, after)).toBe("Work hours, Mon: stops blocking a.com");
+		expect(Sch.describe({ set: 1, option: "allowOverride", text: "changes allowOverride" }, before, after)).toBe("Work hours, Mon: changes allowOverride");
 	});
 });
 
@@ -329,33 +276,6 @@ describe("page", () => {
 		expect($(".sch-head").textContent).toContain("version 1");
 		expect($(".f-chip").textContent).toBe("Connected");
 		expect($(".sch-savebar")).toBeNull();
-	});
-
-	it("offers one switch for older sets, and switching asks for approval", async () => {
-		await open(legacy());
-		expect(document.querySelectorAll(".sch-block")).toHaveLength(0);
-		expect($(".sch-switch").textContent).toContain("2 sets use the older layout");
-		expect($(".sch-switch").textContent).toContain("Work hours, Evening");
-		$('[data-act="convert-all"]').click();
-		expect($(".sch-switch")).toBeNull();
-		expect(document.querySelectorAll(".sch-block")).toHaveLength(12);
-		expect($(".sch-savebar.loose")).not.toBeNull();
-		expect($('[data-act="save"]').textContent).toBe("Request approval…");
-		$('[data-act="save"]').click();
-		await flush();
-		expect(document.querySelector(".focus-dialog").textContent).toContain("Work hours: stops blocking max.com, youtube.com");
-		expect(document.querySelector(".focus-dialog").textContent).toContain("Work hours: blocked 9am–6pm → none");
-		$("#focusSend").click();
-		await flush();
-		expect(srv.requests).toHaveLength(1);
-		expect(b.storage.local.data.sites1).toBe("max.com youtube.com"); // nothing saved
-	});
-
-	it("mentions sets that can only be changed in Advanced", async () => {
-		await open({ ...legacy(), disable1: true });
-		expect($(".sch-switch").textContent).toContain("only be changed in Advanced");
-		$('[data-act="convert-all"]').click();
-		expect($(".sch-switch").textContent).toContain("1 set uses the older layout");
 	});
 
 	it("drawing on a day adds a window to the selected rule; tightening saves straight away", async () => {

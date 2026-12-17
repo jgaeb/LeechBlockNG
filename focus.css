@@ -192,8 +192,6 @@ body.f-lb hr { border: 0 !important; border-top: 1px solid var(--f-line) !import
 .sch-head-right { display: flex; gap: 10px; align-items: center; }
 .sch-banner { background: var(--f-accent-soft); color: var(--f-text); border-radius: var(--f-radius); padding: 10px 14px; margin-bottom: 14px; }
 .sch-pair { padding: 18px 20px; margin-bottom: 14px; }
-.sch-switch { display: flex; gap: 18px; align-items: center; justify-content: space-between; }
-.sch-switch p { margin: 4px 0 0; }
 .sch-pair h2, .sch-panel h2 { margin: 0; font-size: 15px; }
 .sch-row { display: flex; gap: 8px; align-items: center; }
 .sch-main { display: grid; grid-template-columns: 300px 1fr; gap: 16px; align-items: start; }

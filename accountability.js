@@ -6,13 +6,13 @@
  *
  * A server holds the approved rules. The reconcile loop keeps local rules
  * equal to or stricter than the approved version: stricter local changes are
- * uploaded, lenient ones are reverted and logged. The options page asks the
+ * uploaded, lenient ones are reverted and logged. The schedule page asks the
  * server before saving and turns lenient edits into approval requests. The
  * blocked page asks for "+N minutes", which the server turns into an
  * absolute override end time that reconcile writes to `oret`.
  *
- * Loaded after common.js and strictness.js in the background, options and
- * blocked pages. Safari unloads the background when idle, so state lives in
+ * Loaded after common.js and strictness.js in the background, schedule,
+ * blocked and override pages. Safari unloads the background when idle, so state lives in
  * storage and periodic work uses browser.alarms, never timers.
  */
 "use strict";
@@ -72,10 +72,6 @@ const Focus = (() => {
 			out[`keywordRE${set}`] = re.keyword;
 		}
 		return out;
-	}
-
-	function isIdentity(ordering) {
-		return !ordering || ordering.every((v, i) => v === undefined || v === null || +v === i);
 	}
 
 	// Decide what reconcile must do. Returns {action, reasons, writes}, where
@@ -207,7 +203,6 @@ const Focus = (() => {
 		});
 		browser.storage.onChanged.addListener((changes, area) => {
 			if (area === "local" && Object.keys(changes).some(isWatched)) reconcile();
-			if (area === "local" && changes.sync && changes.sync.newValue) reconcile();
 		});
 		reconcile();
 	}
@@ -267,7 +262,7 @@ const Focus = (() => {
 		if (changed) await store().set({ focusUsage: usage });
 	}
 
-	// --- pairing and bootstrap (options page) ----------------------------
+	// --- pairing and bootstrap (schedule page) ---------------------------
 
 	// Force the settings the design relies on: local storage, no site lists
 	// from URLs, every set overridable, LeechBlock's own options lock off.
@@ -295,29 +290,21 @@ const Focus = (() => {
 		return res;
 	}
 
-	// --- options-page gate -----------------------------------------------
+	// --- save gate (schedule page) ---------------------------------------
 
-	// Called by saveOptions in place of its storage write. `write` does the
-	// original save; it runs only for unpaired devices or approved changes.
-	async function gateSave(formOptions, ordering, write, describeReason) {
+	// The schedule page calls this instead of writing storage itself. `write`
+	// does the save; it runs only for unpaired devices or approved changes.
+	async function gateSave(formOptions, write, describeReason) {
 		const st = await store().get(null);
 		if (!st.focusToken) return write();
 		Object.assign(formOptions, bootstrapWrites(st));
 		const local = rules({ ...st, ...formOptions });
 		const live = await fetchApproved();
 		const approved = live || st.focusApproved;
-		let reasons;
-		try {
-			reasons = S.compare(withDefaults(approved.options), local, ordering);
-		} catch (err) {
-			return showMessage(`Can't save: ${err.message}`);
-		}
+		let reasons = S.compare(withDefaults(approved.options), local);
 		if (!reasons.length) {
-			if (!live) {
-				if (!isIdentity(ordering)) return showMessage("Reordering block sets needs a connection to the server. Try again later.");
-				return write();
-			}
-			const res = await api("POST", "/v1/config/propose", { base_version: approved.version, options: local, ordering });
+			if (!live) return write();
+			const res = await api("POST", "/v1/config/propose", { base_version: approved.version, options: local });
 			if (res.status === "applied" || res.status === "unchanged") {
 				const version = res.status === "applied" ? { version: res.version, hash: res.hash, options: local } : approved;
 				await store().set({ focusApproved: version });
@@ -326,7 +313,6 @@ const Focus = (() => {
 			if (res.status === "stale") return showMessage("The rules changed on another device. Reload this page and try again.");
 			reasons = res.reasons;
 		}
-		if (!isIdentity(ordering)) return showMessage("This loosens the rules. Save the reordering of block sets separately, then request the change.");
 		return requestApproval(reasons, local, approved, !!live, describeReason);
 	}
 
@@ -359,7 +345,7 @@ ${online ? `<textarea id="focusNote" class="f-textarea" rows="3" placeholder="No
 		});
 	}
 
-	// --- options-page UI -------------------------------------------------
+	// --- dialogs ------------------------------------------------------------
 
 	function esc(s) {
 		return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -377,71 +363,6 @@ ${online ? `<textarea id="focusNote" class="f-textarea" rows="3" placeholder="No
 		const box = dialog(`<p>${esc(text)}</p><div class="f-actions"><button class="f-btn primary">OK</button></div>`);
 		box.querySelector("button").onclick = () => box.remove();
 		return false;
-	}
-
-	// Settings the fork removes from the options page. The inputs stay in the
-	// DOM (saveOptions reads them) but are hidden and forced by bootstrap.
-	function hideRemoved() {
-		if (!document.getElementById("focusStyle")) {
-			const style = document.createElement("style");
-			style.id = "focusStyle";
-			style.textContent = ".focus-removed{display:none!important}";
-			document.head.appendChild(style);
-		}
-		const hide = (el) => el && el.classList.add("focus-removed");
-		hide(document.getElementById("optionsAccess")?.closest("fieldset"));
-		for (const id of ["syncStorage", "prevPastePassword", "accessCodeImage"]) hide(document.getElementById(id)?.closest("p"));
-		for (let set = 1; set <= MAX_SETS; set++) {
-			const url = document.getElementById(`sitesURL${set}`)?.closest("p");
-			hide(url);
-			hide(url?.previousElementSibling);
-			hide(document.getElementById(`cancelLockdown${set}`)?.closest("p"));
-		}
-	}
-
-	async function initOptionsPage() {
-		hideRemoved();
-		document.body.classList.add("f-lb");
-		const st = await store().get(null);
-		const host = document.getElementById("numSets")?.closest("fieldset");
-		if (!host) return;
-		document.querySelectorAll("#focusAccountability, .focus-banner").forEach((el) => el.remove());
-		const box = document.createElement("fieldset");
-		box.id = "focusAccountability";
-		box.innerHTML = `<legend>Accountability</legend><p><a class="f-btn primary" href="schedule.html" style="text-decoration:none;display:inline-block">Open the schedule</a></p>`;
-		host.parentNode.insertBefore(box, host);
-		// Banner on every tab: this form is the advanced view.
-		const banner = document.createElement("div");
-		banner.className = "focus-banner f-card";
-		banner.style.cssText = "padding:10px 14px;margin:10px 0;display:flex;justify-content:space-between;align-items:center;gap:12px;font:14px/1.4 var(--f-font)";
-		banner.innerHTML = `<span>Advanced settings. Most rules are easier to edit in the schedule.</span><a class="f-btn" href="schedule.html" style="text-decoration:none">← Schedule</a>`;
-		document.getElementById("form")?.prepend(banner);
-		if (!st.focusToken) {
-			box.insertAdjacentHTML("beforeend", `<p>Enter a pairing code from the server's admin page.</p>
-<p><input id="focusCode" size="12" placeholder="Code"> <input id="focusName" size="16" value="Mac"> <button id="focusPair" type="button" class="f-btn primary">Pair</button></p>`);
-			box.querySelector("#focusPair").onclick = async () => {
-				try {
-					await pair(box.querySelector("#focusCode").value, box.querySelector("#focusName").value);
-					location.reload();
-				} catch (err) {
-					showMessage(`Pairing failed: ${err.message}`);
-				}
-			};
-			return;
-		}
-		box.insertAdjacentHTML("beforeend", `<p>Paired. Approved rules: version ${esc(st.focusApproved?.version)}.</p><div id="focusRequests"></div>`);
-		try {
-			const { requests } = await api("GET", "/v1/requests");
-			const shown = requests.filter((r) => r.status === "pending" || r.decided_at > nowSec() - 86400);
-			if (shown.length) {
-				const list = shown.map((r) => `<li>${r.kind === "override" ? `${r.minutes} more minutes` : "Rule change"}: <strong>${esc(r.status)}</strong>${r.note ? ` (${esc(r.note)})` : ""}</li>`);
-				box.querySelector("#focusRequests").innerHTML = `<p>Recent requests:</p><ul>${list.join("")}</ul>`;
-			}
-			const pending = requests.filter((r) => r.status === "pending").length;
-			if (pending) banner.querySelector("span").textContent = `${pending} request(s) pending approval. ${banner.querySelector("span").textContent}`;
-		} catch (err) {
-			box.querySelector("#focusRequests").textContent = "Server unreachable; using the last approved rules.";
-		}
 	}
 
 	// --- "+N minutes" (blocked and override pages) -----------------------
@@ -516,8 +437,7 @@ ${online ? `<textarea id="focusNote" class="f-textarea" rows="3" placeholder="No
 
 	return {
 		SERVER, plan, rules, withDefaults, derivedKeys, isWatched, canonical, reconcile, initBackground,
-		countUsage, saveUsage, flushUsage, localDate, pair, bootstrapWrites, gateSave, initOptionsPage,
-		hideRemoved, requestMinutes, pollRequest, initRequestForm, api,
+		countUsage, saveUsage, flushUsage, localDate, pair, bootstrapWrites, gateSave, requestMinutes, pollRequest, initRequestForm, api,
 		_reset() { running = Promise.resolve(); pendingUsage = {}; pendingSecs = 0; },
 	};
 })();

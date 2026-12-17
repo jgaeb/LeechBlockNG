@@ -223,6 +223,38 @@ describe("reconcile", () => {
 		expect((await F.reconcile()).action).toBe("adopt");
 	});
 
+	it("with no approved version anywhere, does nothing", async () => {
+		await setup();
+		srv.offline = true;
+		await b.storage.local.remove("focusApproved");
+		expect(await F.reconcile()).toEqual({ action: "none" });
+	});
+
+	it("an upload that fails mid-way leaves local rules and retries later", async () => {
+		await setup();
+		await b.storage.local.set({ limitMins1: "20" });
+		const real = srv.fetch;
+		global.fetch = async (url, init) => (init && init.method === "POST" ? { ok: false, status: 500, json: async () => ({ error: "boom" }) } : real(url, init));
+		const r = await F.reconcile();
+		expect(r).toMatchObject({ action: "upload", offline: true });
+		expect((await local()).limitMins1).toBe("20");
+		global.fetch = real;
+		await F.reconcile();
+		expect(srv.latest.options.limitMins1).toBe("20");
+	});
+
+	it("inside the background it reloads options directly", async () => {
+		await setup();
+		global.retrieveOptions = jest.fn();
+		global.checkTab = () => {};
+		await b.storage.local.set({ limitMins1: "90" });
+		await F.reconcile();
+		expect(global.retrieveOptions).toHaveBeenCalledWith(true);
+		expect(b.runtime._messages).not.toContainEqual({ type: "options" });
+		delete global.retrieveOptions;
+		delete global.checkTab;
+	});
+
 	it("reconcile runs are serialized", async () => {
 		await setup();
 		await b.storage.local.set({ limitMins1: "20" });
@@ -348,7 +380,7 @@ describe("pairing and bootstrap", () => {
 	});
 });
 
-describe("options-page gate", () => {
+describe("save gate", () => {
 	let write;
 	beforeEach(async () => {
 		await setup();
@@ -361,33 +393,33 @@ describe("options-page gate", () => {
 
 	it("unpaired devices save as before", async () => {
 		await b.storage.local.remove("focusToken");
-		await F.gateSave(form({ limitMins1: "999" }), null, write);
+		await F.gateSave(form({ limitMins1: "999" }), write);
 		expect(write).toHaveBeenCalled();
 	});
 
 	it("stricter changes are uploaded, then saved", async () => {
-		await F.gateSave(form({ limitMins1: "10" }), null, write);
+		await F.gateSave(form({ limitMins1: "10" }), write);
 		expect(write).toHaveBeenCalled();
 		expect(srv.latest.options.limitMins1).toBe("10");
 		expect((await local()).focusApproved.version).toBe(2);
 	});
 
 	it("unchanged rules (e.g. a theme change) save without a new version", async () => {
-		await F.gateSave(form({ theme: "dark" }), null, write);
+		await F.gateSave(form({ theme: "dark" }), write);
 		expect(write).toHaveBeenCalled();
 		expect(srv.versions).toHaveLength(1);
 	});
 
 	it("forces sync off and site-list URLs empty", async () => {
 		const o = form({ sync: true, sitesURL1: "https://x" });
-		await F.gateSave(o, null, write);
+		await F.gateSave(o, write);
 		expect(o.sync).toBe(false);
 		expect(o.sitesURL1).toBe("");
 		expect(write).toHaveBeenCalled();
 	});
 
 	it("lenient changes are not saved; they can become a request", async () => {
-		const done = F.gateSave(form({ limitMins1: "90" }), null, write);
+		const done = F.gateSave(form({ limitMins1: "90" }), write);
 		await flush();
 		expect(document.body.textContent).toContain("raises time limit from 30 to 90 minutes");
 		document.querySelector("#focusNote").value = "busy week";
@@ -400,7 +432,7 @@ describe("options-page gate", () => {
 	});
 
 	it("cancelling a lenient change sends nothing", async () => {
-		const done = F.gateSave(form({ limitMins1: "90" }), null, write);
+		const done = F.gateSave(form({ limitMins1: "90" }), write);
 		await flush();
 		click("#focusCancel");
 		expect(await done).toBe(false);
@@ -408,40 +440,11 @@ describe("options-page gate", () => {
 		expect(write).not.toHaveBeenCalled();
 	});
 
-	it("reordering is saved with its ordering, and offline reordering is refused", async () => {
-		const st = storage();
-		const swapped = form();
-		for (const name of ["setName", "sites", "times", "limitMins"]) {
-			swapped[name + "1"] = st[name + "2"];
-			swapped[name + "2"] = st[name + "1"];
-		}
-		await F.gateSave(swapped, [undefined, 2, 1], write);
-		expect(write).toHaveBeenCalledTimes(1);
-		expect(srv.calls.find((c) => c.path === "/v1/config/propose").body.ordering).toEqual([null, 2, 1]);
-
-		srv.offline = true;
-		await F.gateSave(form(), [undefined, 2, 1], write);
-		expect(write).toHaveBeenCalledTimes(1);
-		expect(document.body.textContent).toContain("needs a connection");
-	});
-
-	it("lenient reordering must be split", async () => {
-		const st = storage();
-		const swapped = form({ limitMins1: "999" });
-		for (const name of ["sites"]) {
-			swapped[name + "1"] = st[name + "2"];
-			swapped[name + "2"] = st[name + "1"];
-		}
-		await F.gateSave(swapped, [undefined, 2, 1], write);
-		expect(write).not.toHaveBeenCalled();
-		expect(document.body.textContent).toContain("Save the reordering of block sets separately");
-	});
-
 	it("offline: stricter saves locally, lenient can't be requested", async () => {
 		srv.offline = true;
-		await F.gateSave(form({ limitMins1: "10" }), null, write);
+		await F.gateSave(form({ limitMins1: "10" }), write);
 		expect(write).toHaveBeenCalledTimes(1);
-		const done = F.gateSave(form({ limitMins1: "90" }), null, write);
+		const done = F.gateSave(form({ limitMins1: "90" }), write);
 		await flush();
 		expect(document.querySelector("#focusSend")).toBeNull();
 		expect(document.body.textContent).toContain("offline");
@@ -454,105 +457,29 @@ describe("options-page gate", () => {
 		const spy = jest.spyOn(srv, "fetch");
 		spy.mockImplementationOnce(async () => ({ ok: true, status: 200, json: async () => ({ ...srv.latest, version: 0, override_end: 0 }) }));
 		global.fetch = (...a) => spy(...a);
-		await F.gateSave(form({ limitMins1: "10" }), null, write);
+		await F.gateSave(form({ limitMins1: "10" }), write);
 		expect(write).not.toHaveBeenCalled();
 		expect(document.body.textContent).toContain("changed on another device");
 	});
 
-	it("invalid orderings are refused", async () => {
-		await F.gateSave(form(), [undefined, 1, 1], write);
-		expect(write).not.toHaveBeenCalled();
-		expect(document.body.textContent).toContain("Can't save");
+	it("a request the server doesn't accept says so", async () => {
+		const done = F.gateSave(form({ limitMins1: "90" }), write);
+		await flush();
+		const real = srv.fetch;
+		global.fetch = async (url, init) => (init && init.method === "POST" ? { ok: true, status: 200, json: async () => ({ status: "lenient" }) } : real(url, init));
+		document.querySelector("#focusSend").click();
+		await done;
+		global.fetch = real;
+		expect(document.body.textContent).toContain("Not sent: lenient");
 	});
 
 	it("a failed request is reported", async () => {
-		const done = F.gateSave(form({ limitMins1: "90" }), null, write);
+		const done = F.gateSave(form({ limitMins1: "90" }), write);
 		await flush();
 		srv.offline = true;
 		click("#focusSend");
 		await done;
 		expect(document.body.textContent).toContain("Request failed");
-	});
-});
-
-describe("options-page UI", () => {
-	function page(sets = 2) {
-		let html = `<form id="form"><fieldset><legend>General</legend><p><input id="numSets"></p></fieldset>
-<fieldset><legend>Access</legend><select id="optionsAccess"></select></fieldset>
-<p id="syncOpts1"><input id="syncStorage" type="checkbox"></p><p class="simplifiable"><input id="prevPastePassword"></p><p><input id="accessCodeImage"></p>`;
-		for (let s = 1; s <= sets; s++) html += `<p>label</p><p><input id="sitesURL${s}"></p><p><button id="cancelLockdown${s}"></button></p>`;
-		document.body.innerHTML = html + "</form>";
-	}
-	const flush = () => new Promise((r) => setTimeout(r, 0));
-
-	it("hides the removed settings", async () => {
-		await setup();
-		page();
-		F.hideRemoved();
-		const hidden = [...document.querySelectorAll(".focus-removed")];
-		expect(hidden).toHaveLength(3 + 3 * 2 + 1);
-		expect(document.getElementById("optionsAccess").closest("fieldset").classList).toContain("focus-removed");
-	});
-
-	it("shows the pairing form when unpaired, and pairs", async () => {
-		await setup(storage(), { paired: false });
-		srv.versions = [];
-		page();
-		await F.initOptionsPage();
-		expect(document.getElementById("focusPair")).not.toBeNull();
-		document.getElementById("focusCode").value = "ABCD2345";
-		const err = jest.spyOn(console, "error").mockImplementation(() => {}); // jsdom: no navigation
-		document.getElementById("focusPair").click();
-		await flush(); await flush(); await flush();
-		err.mockRestore();
-		expect((await local()).focusToken).toBe("tok1");
-	});
-
-	it("reports a failed pairing", async () => {
-		await setup(storage(), { paired: false });
-		srv.offline = true;
-		page();
-		await F.initOptionsPage();
-		document.getElementById("focusPair").click();
-		await flush(); await flush();
-		expect(document.body.textContent).toContain("Pairing failed");
-	});
-
-	it("shows pending requests in a banner", async () => {
-		await setup();
-		srv.requests.push({ id: 1, kind: "override", status: "pending", minutes: 15, note: "<b>x</b>" });
-		srv.requests.push({ id: 2, kind: "rule_change", status: "rejected", decided_at: now() });
-		page();
-		await F.initOptionsPage();
-		expect(document.querySelector(".focus-banner").textContent).toContain("1 request(s) pending");
-		expect(document.getElementById("focusRequests").innerHTML).toContain("15 more minutes");
-		expect(document.getElementById("focusRequests").innerHTML).toContain("&lt;b&gt;");
-		expect(document.getElementById("focusRequests").textContent).toContain("rejected");
-	});
-
-	it("re-initialising doesn't duplicate the section or banner", async () => {
-		await setup();
-		srv.requests.push({ id: 1, kind: "override", status: "pending", minutes: 5 });
-		page();
-		await Promise.all([F.initOptionsPage(), F.initOptionsPage()]);
-		await F.initOptionsPage();
-		expect(document.querySelectorAll("#focusAccountability")).toHaveLength(1);
-		expect(document.querySelectorAll(".focus-banner")).toHaveLength(1);
-	});
-
-	it("says so when the server is unreachable", async () => {
-		await setup();
-		srv.offline = true;
-		page();
-		await F.initOptionsPage();
-		expect(document.getElementById("focusRequests").textContent).toContain("unreachable");
-	});
-
-	it("does nothing without the general options fieldset", async () => {
-		await setup();
-		document.body.innerHTML = "<div></div>";
-		await F.initOptionsPage();
-		expect(document.getElementById("focusAccountability")).toBeNull();
 	});
 });
 
@@ -583,6 +510,19 @@ describe("+N minutes", () => {
 		const r = await F.pollRequest(res.request_id, { interval: 1 });
 		expect(r.status).toBe("rejected");
 		expect((await local()).oret).toBeUndefined();
+	});
+
+	it("the form reports an expired request and a timeout", async () => {
+		F.initRequestForm(document.getElementById("req"));
+		await b.storage.local.set({ focusOverrideRequest: 1 });
+		srv.requests.push({ id: 1, kind: "override", status: "expired", minutes: 5 });
+		F.initRequestForm(document.getElementById("req"));
+		await flush(); await flush(); await flush();
+		expect(document.getElementById("focusAskStatus").textContent).toContain("expired without an answer");
+	});
+
+	it("api errors carry the server's message", async () => {
+		await expect(F.api("GET", "/v1/requests/99")).rejects.toThrow("no such request");
 	});
 
 	it("polling gives up after the timeout", async () => {
