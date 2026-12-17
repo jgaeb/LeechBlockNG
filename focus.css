@@ -192,6 +192,8 @@ body.f-lb hr { border: 0 !important; border-top: 1px solid var(--f-line) !import
 .sch-head-right { display: flex; gap: 10px; align-items: center; }
 .sch-banner { background: var(--f-accent-soft); color: var(--f-text); border-radius: var(--f-radius); padding: 10px 14px; margin-bottom: 14px; }
 .sch-pair { padding: 18px 20px; margin-bottom: 14px; }
+.sch-switch { display: flex; gap: 18px; align-items: center; justify-content: space-between; }
+.sch-switch p { margin: 4px 0 0; }
 .sch-pair h2, .sch-panel h2 { margin: 0; font-size: 15px; }
 .sch-row { display: flex; gap: 8px; align-items: center; }
 .sch-main { display: grid; grid-template-columns: 300px 1fr; gap: 16px; align-items: start; }
@@ -207,7 +209,6 @@ body.f-lb hr { border: 0 !important; border-top: 1px solid var(--f-line) !import
 .sch-rule:hover { background: var(--f-raised); }
 .sch-rule.on { background: var(--f-raised); border-color: var(--f-border); }
 .sch-dot { flex: none; width: 10px; height: 10px; border-radius: 3px; margin-top: 4px; background: var(--c); }
-.sch-legacy { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--f-line); font-size: 13px; }
 .sch-cal { overflow: hidden; }
 .sch-toolbar { display: flex; align-items: center; gap: 14px; padding: 10px 14px; border-bottom: 1px solid var(--f-line); flex-wrap: wrap; }
 .sch-legend { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--f-muted); }
@@ -239,7 +240,6 @@ body.f-lb hr { border: 0 !important; border-top: 1px solid var(--f-line) !import
 	background-image: repeating-linear-gradient(135deg, color-mix(in srgb, var(--c) 26%, transparent) 0 5px, transparent 5px 10px);
 	border: 1px solid color-mix(in srgb, var(--c) 55%, transparent);
 }
-.sch-block.legacy { cursor: default; opacity: .75; }
 .sch-block.sel { box-shadow: 0 0 0 2px var(--c), var(--f-shadow); z-index: 4; }
 .sch-block.drawing { opacity: .8; pointer-events: none; }
 .sch-label { padding: 3px 6px; display: flex; flex-direction: column; pointer-events: none; }

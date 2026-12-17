@@ -252,8 +252,7 @@ describe("edits and views", () => {
 	it("lays overlapping windows out in lanes", () => {
 		const items = Sch.dayItems(Sch.read(perDay()), 1);
 		expect(items.map((i) => [i.rule.name, i.kind, i.lane])).toEqual([["Work hours", "block", 0], ["Evening", "budget", 1]]);
-		const old = Sch.dayItems(Sch.read(legacy()), 1);
-		expect(old.map((i) => [i.legacy.name, i.kind])).toEqual([["Work hours", "block"], ["Evening", "budget"]]);
+		expect(Sch.dayItems(Sch.read(legacy()), 1)).toEqual([]); // older sets aren't drawn
 	});
 
 	it("ghosts show what the approved schedule covered and the new one doesn't", () => {
@@ -332,10 +331,14 @@ describe("page", () => {
 		expect($(".sch-savebar")).toBeNull();
 	});
 
-	it("shows older rules with a Convert button, and converting asks for approval", async () => {
+	it("offers one switch for older sets, and switching asks for approval", async () => {
 		await open(legacy());
-		expect(document.querySelectorAll(".sch-legacy")).toHaveLength(2);
-		$('[data-act="convert"][data-set="1"]').click();
+		expect(document.querySelectorAll(".sch-block")).toHaveLength(0);
+		expect($(".sch-switch").textContent).toContain("2 sets use the older layout");
+		expect($(".sch-switch").textContent).toContain("Work hours, Evening");
+		$('[data-act="convert-all"]').click();
+		expect($(".sch-switch")).toBeNull();
+		expect(document.querySelectorAll(".sch-block")).toHaveLength(12);
 		expect($(".sch-savebar.loose")).not.toBeNull();
 		expect($('[data-act="save"]').textContent).toBe("Request approval…");
 		$('[data-act="save"]').click();
@@ -346,6 +349,13 @@ describe("page", () => {
 		await flush();
 		expect(srv.requests).toHaveLength(1);
 		expect(b.storage.local.data.sites1).toBe("max.com youtube.com"); // nothing saved
+	});
+
+	it("mentions sets that can only be changed in Advanced", async () => {
+		await open({ ...legacy(), disable1: true });
+		expect($(".sch-switch").textContent).toContain("only be changed in Advanced");
+		$('[data-act="convert-all"]').click();
+		expect($(".sch-switch").textContent).toContain("1 set uses the older layout");
 	});
 
 	it("drawing on a day adds a window to the selected rule; tightening saves straight away", async () => {

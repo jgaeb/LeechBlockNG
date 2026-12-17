@@ -11,8 +11,8 @@
  * and sets never change slot, so the position-by-position comparator and
  * LeechBlock's per-set budget counters keep working unchanged.
  *
- * Sets that don't follow this layout (made in the advanced form, or before
- * the calendar existed) are shown read-only, with a "Convert" action.
+ * Sets in the older one-set-for-several-days layout aren't drawn; a banner
+ * offers to switch them all to this layout in one approval request.
  */
 "use strict";
 
@@ -238,11 +238,6 @@ const Schedule = (() => {
 		model.rules.forEach((r, ri) => {
 			for (const kind of KINDS) r.days[d][kind].forEach((w, i) => items.push({ ri, rule: r, kind, i, s: w[0], e: w[1] }));
 		});
-		model.legacy.forEach((l, li) => {
-			if (!l.days[d]) return;
-			const w = legacyWindows(l) || { block: l.periods.length ? l.periods : [], budget: [] };
-			for (const kind of KINDS) for (const [s, e] of w[kind]) items.push({ li, legacy: l, kind, s, e });
-		});
 		items.sort((a, b) => a.s - b.s || b.e - a.e);
 		const ends = [];
 		for (const it of items) {
@@ -386,6 +381,7 @@ const Schedule = (() => {
 </header>
 ${pending.length ? `<div class="sch-banner">${pending.map((r) => `<div><strong>Waiting for approval:</strong> ${r.kind === "override" ? `${r.minutes} more minutes` : "a rule change"}${r.note ? ` <span class="f-muted">“${esc(r.note)}”</span>` : ""}</div>`).join("")}</div>` : ""}
 ${!st.focusToken ? pairingCard() : ""}
+${model.legacy.length ? `<div class="f-card sch-pair sch-switch"><div><h2>Switch to per-day rules</h2><p class="f-muted">${model.legacy.length} set${model.legacy.length === 1 ? " uses" : "s use"} the older layout (one set for several days) and ${model.legacy.length === 1 ? "isn't" : "aren't"} shown here: ${esc(model.legacy.map((l) => l.name).join(", "))}. Switching keeps the same hours but gives each day its own set. It needs approval once.${model.legacy.some((l) => !legacyWindows(l)) ? " Disabled or non-daily sets can only be changed in Advanced settings." : ""}</p></div><button class="f-btn primary" data-act="convert-all">Switch</button></div>` : ""}
 <div class="sch-main">
 	<aside class="sch-side">
 		<div class="f-card sch-panel">
@@ -395,8 +391,6 @@ ${!st.focusToken ? pairingCard() : ""}
 			<button class="sch-rule ${rule === r ? "on" : ""}" data-act="select-rule" data-ri="${ri}" style="--c: var(--f-c${r.color})">
 				<span class="sch-dot"></span><span><strong>${esc(r.name)}</strong><br><span class="f-muted f-small">${esc(r.sites.split(" ").slice(0, 3).join(", ") || "no sites yet")}${r.sites.split(" ").length > 3 ? " …" : ""}</span><br><span class="f-small">${esc(summary(r))}</span></span>
 			</button>`).join("")}
-			${model.legacy.length ? `<h3 class="sch-sub">Older rules</h3><p class="f-muted f-small">These use one set for several days, so the calendar can't edit them. Converting splits them into one set per day; because days are removed from the old sets, it needs approval once.</p>
-			${model.legacy.map((l) => `<div class="sch-legacy"><div><strong>${esc(l.name)}</strong><br><span class="f-muted f-small">${esc(l.sites)}</span></div>${legacyWindows(l) ? `<button class="f-btn" data-act="convert" data-set="${l.set}">Convert</button>` : `<span class="f-muted f-small">Edit in Advanced</span>`}</div>`).join("")}` : ""}
 		</div>
 		${sel ? windowEditor(rule, sel) : ""}
 		${rule ? ruleEditor(rule) : ""}
@@ -473,14 +467,14 @@ ${changed || w.error ? `<div class="sch-savebar ${loose.length ? "loose" : ""}">
 			const height = Math.max(((it.e - it.s) / 60) * HOUR, 14);
 			// Calendar-style overlap: later lanes are indented and drawn on top.
 			const indent = Math.min(it.lane * 28, 56);
-			const color = it.rule ? it.rule.color : 5;
-			const selected = state.sel && it.rule && state.sel.ri === it.ri && state.sel.d === d && state.sel.kind === it.kind && state.sel.i === it.i;
-			const label = it.rule ? esc(it.rule.name) : `${esc(it.legacy.name)} <span class="f-small">(older)</span>`;
-			const sub = `${range([it.s, it.e])}${it.kind === "budget" ? ` · ${it.rule ? it.rule.mins : it.legacy.mins} min` : ""}`;
-			const data = it.rule ? `data-act="window" data-ri="${it.ri}" data-d="${d}" data-kind="${it.kind}" data-i="${it.i}"` : "";
-			return `<div class="sch-block ${it.kind} ${it.legacy ? "legacy" : ""} ${selected ? "sel" : ""}" ${data}
+			const color = it.rule.color;
+			const selected = state.sel && state.sel.ri === it.ri && state.sel.d === d && state.sel.kind === it.kind && state.sel.i === it.i;
+			const label = esc(it.rule.name);
+			const sub = `${range([it.s, it.e])}${it.kind === "budget" ? ` · ${it.rule.mins} min` : ""}`;
+			const data = `data-act="window" data-ri="${it.ri}" data-d="${d}" data-kind="${it.kind}" data-i="${it.i}"`;
+			return `<div class="sch-block ${it.kind} ${selected ? "sel" : ""}" ${data}
 				style="--c: var(--f-c${color}); top:${top}px; height:${height}px; left:calc(${indent}% + 2px); right:2px; z-index:${2 + it.lane}">
-				${it.rule ? `<i class="sch-handle top" data-edge="s"></i>` : ""}<div class="sch-label"><strong>${label}</strong><span>${sub}</span></div>${it.rule ? `<i class="sch-handle bottom" data-edge="e"></i>` : ""}
+				<i class="sch-handle top" data-edge="s"></i><div class="sch-label"><strong>${label}</strong><span>${sub}</span></div><i class="sch-handle bottom" data-edge="e"></i>
 			</div>`;
 		};
 		return `<div class="sch-day">
@@ -530,7 +524,6 @@ ${changed || w.error ? `<div class="sch-savebar ${loose.length ? "loose" : ""}">
 		const rect = col.getBoundingClientRect();
 		const blockEl = e.target.closest(".sch-block");
 		const y = (ev) => ev.clientY - rect.top;
-		if (blockEl && !blockEl.dataset.act) return; // legacy, read-only
 		e.preventDefault();
 		if (blockEl) {
 			const { ri, kind } = blockEl.dataset;
@@ -657,8 +650,8 @@ ${changed || w.error ? `<div class="sch-savebar ${loose.length ? "loose" : ""}">
 			case "copy-all":
 				edit.copyDay(rule, state.sel.d, [0, 1, 2, 3, 4, 5, 6].filter((d) => d !== state.sel.d));
 				return render();
-			case "convert":
-				convert(m, +el.dataset.set);
+			case "convert-all":
+				for (const l of m.legacy.slice()) convert(m, l.set);
 				return render();
 			case "discard":
 				return load();
